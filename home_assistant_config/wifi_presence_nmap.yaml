@@ -1,0 +1,36 @@
+# WiFi Presence Detection using nmap
+# Add this to your configuration.yaml for WiFi-based presence detection
+#
+# Alternative options:
+# 1. Use your router's device tracker integration (Unifi, TP-Link, etc.)
+# 2. Use the ping integration
+# 3. Use Bluetooth proximity
+
+# Option 1: nmap device tracker (requires nmap installed on Pi)
+device_tracker:
+  - platform: nmap_tracker
+    hosts: 192.168.1.0/24  # Adjust to your network range
+    home_interval: 3
+    scan_options: " --privileged -sn "
+    exclude:
+      - 192.168.1.1  # Router
+
+# Option 2: Ping-based tracker (simpler, less accurate)
+# device_tracker:
+#   - platform: ping
+#     hosts:
+#       your_phone_wifi: 192.168.1.XXX  # Your phone's static IP
+
+# =============================================================================
+# IMPORTANT: Phone WiFi Setup
+# =============================================================================
+# For reliable WiFi detection, assign a static IP to your phone:
+# 1. Go to your router settings
+# 2. Find DHCP reservation / static lease
+# 3. Add your phone's MAC address with a fixed IP
+#
+# Then in known_devices.yaml, add:
+# your_phone_wifi:
+#   name: Your Phone (WiFi)
+#   mac: XX:XX:XX:XX:XX:XX
+#   track: true

@@ -1,0 +1,9 @@
+# Garage Door Automation Configuration
+# Add these sections to your existing configuration.yaml or include them as packages
+
+homeassistant:
+  packages:
+    garage: !include garage_package.yaml
+
+# If you prefer inline configuration instead of packages, see garage_package.yaml
+# and copy the relevant sections here.

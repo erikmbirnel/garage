@@ -1,0 +1,265 @@
+# Garage Door Automation Package
+# This package handles location-based garage door control via Shelly 1 Gen4
+
+# =============================================================================
+# INPUT BOOLEANS - Control switches for the automation
+# =============================================================================
+input_boolean:
+  garage_auto_open_enabled:
+    name: "Garage Auto-Open Enabled"
+    icon: mdi:garage-open
+
+  garage_away_mode:
+    name: "Garage Away Mode"
+    icon: mdi:home-export-outline
+
+# =============================================================================
+# INPUT NUMBER - Configurable parameters
+# =============================================================================
+input_number:
+  garage_arrival_radius:
+    name: "Garage Arrival Trigger Radius (meters)"
+    min: 50
+    max: 500
+    step: 25
+    initial: 150
+    unit_of_measurement: "m"
+    icon: mdi:radius-outline
+
+  garage_open_cooldown:
+    name: "Garage Open Cooldown (minutes)"
+    min: 5
+    max: 60
+    step: 5
+    initial: 15
+    unit_of_measurement: "min"
+    icon: mdi:timer-outline
+
+# =============================================================================
+# INPUT DATETIME - Track last trigger time for cooldown
+# =============================================================================
+input_datetime:
+  garage_last_auto_open:
+    name: "Last Auto Open Time"
+    has_date: true
+    has_time: true
+
+# =============================================================================
+# TEMPLATE SENSORS
+# =============================================================================
+template:
+  - sensor:
+      - name: "Garage Auto Open Cooldown Remaining"
+        unit_of_measurement: "min"
+        state: >
+          {% set last_open = states('input_datetime.garage_last_auto_open') %}
+          {% if last_open in ['unknown', 'unavailable'] %}
+            0
+          {% else %}
+            {% set last_ts = as_timestamp(last_open) %}
+            {% set cooldown = states('input_number.garage_open_cooldown') | int * 60 %}
+            {% set remaining = (last_ts + cooldown - now().timestamp()) / 60 %}
+            {{ [remaining | round(0), 0] | max }}
+          {% endif %}
+
+  - binary_sensor:
+      # Combined presence: true when home via GPS OR WiFi
+      - name: "Person Home Presence"
+        state: >
+          {{ is_state('person.your_name', 'home')
+             or is_state('device_tracker.your_phone_wifi', 'home') }}
+        device_class: presence
+
+      # Arrival detection: was away, now approaching/home
+      - name: "Person Arriving"
+        state: >
+          {{ is_state('input_boolean.garage_away_mode', 'on')
+             and is_state('binary_sensor.person_home_presence', 'on') }}
+
+      # Cooldown check
+      - name: "Garage Cooldown Active"
+        state: >
+          {{ states('sensor.garage_auto_open_cooldown_remaining') | int > 0 }}
+
+# =============================================================================
+# COVER - Garage door entity (wraps the Shelly relay as a cover)
+# =============================================================================
+cover:
+  - platform: template
+    covers:
+      garage_door:
+        device_class: garage
+        friendly_name: "Garage Door"
+        # If you have a door sensor, replace 'unknown' with its state
+        # e.g., "{{ is_state('binary_sensor.garage_door_sensor', 'on') }}"
+        value_template: "unknown"
+        open_cover:
+          service: switch.turn_on
+          target:
+            # Replace with your actual Shelly entity ID
+            entity_id: switch.shelly_1_gen4_garage
+        close_cover:
+          service: switch.turn_on
+          target:
+            entity_id: switch.shelly_1_gen4_garage
+        stop_cover:
+          # Most garage openers: pulse again to stop
+          service: switch.turn_on
+          target:
+            entity_id: switch.shelly_1_gen4_garage
+
+# =============================================================================
+# AUTOMATIONS
+# =============================================================================
+automation:
+  # ---------------------------------------------------------------------------
+  # Set away mode when leaving home zone
+  # ---------------------------------------------------------------------------
+  - id: garage_set_away_mode
+    alias: "Garage - Set Away Mode When Leaving"
+    description: "Enable away mode when person leaves home zone"
+    trigger:
+      - platform: state
+        entity_id: person.your_name
+        from: "home"
+        to: "not_home"
+        for:
+          minutes: 2
+    condition:
+      - condition: state
+        entity_id: input_boolean.garage_auto_open_enabled
+        state: "on"
+    action:
+      - service: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.garage_away_mode
+      - service: logbook.log
+        data:
+          name: "Garage"
+          message: "Away mode enabled - will auto-open on return"
+
+  # ---------------------------------------------------------------------------
+  # Auto-open garage on arrival (GPS-based)
+  # ---------------------------------------------------------------------------
+  - id: garage_auto_open_on_arrival_gps
+    alias: "Garage - Auto Open on Arrival (GPS)"
+    description: "Open garage when arriving home via GPS"
+    trigger:
+      - platform: zone
+        entity_id: person.your_name
+        zone: zone.home
+        event: enter
+    condition:
+      - condition: state
+        entity_id: input_boolean.garage_auto_open_enabled
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.garage_away_mode
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.garage_cooldown_active
+        state: "off"
+      # Optional: Only during certain hours
+      # - condition: time
+      #   after: "06:00:00"
+      #   before: "23:00:00"
+    action:
+      - service: cover.open_cover
+        target:
+          entity_id: cover.garage_door
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.garage_away_mode
+      - service: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.garage_last_auto_open
+        data:
+          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      - service: notify.mobile_app_your_phone
+        data:
+          title: "Garage Door"
+          message: "Auto-opened on your arrival"
+          data:
+            tag: "garage-auto-open"
+
+  # ---------------------------------------------------------------------------
+  # Auto-open garage on arrival (WiFi-based fallback)
+  # ---------------------------------------------------------------------------
+  - id: garage_auto_open_on_arrival_wifi
+    alias: "Garage - Auto Open on Arrival (WiFi)"
+    description: "Open garage when phone connects to home WiFi"
+    trigger:
+      - platform: state
+        entity_id: device_tracker.your_phone_wifi
+        to: "home"
+    condition:
+      - condition: state
+        entity_id: input_boolean.garage_auto_open_enabled
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.garage_away_mode
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.garage_cooldown_active
+        state: "off"
+    action:
+      - service: cover.open_cover
+        target:
+          entity_id: cover.garage_door
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.garage_away_mode
+      - service: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.garage_last_auto_open
+        data:
+          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      - service: notify.mobile_app_your_phone
+        data:
+          title: "Garage Door"
+          message: "Auto-opened (WiFi detection)"
+          data:
+            tag: "garage-auto-open"
+
+  # ---------------------------------------------------------------------------
+  # Safety: Reset away mode if still home after delay
+  # ---------------------------------------------------------------------------
+  - id: garage_reset_away_mode_if_home
+    alias: "Garage - Reset Away Mode If Still Home"
+    description: "Turn off away mode if person didn't actually leave"
+    trigger:
+      - platform: state
+        entity_id: input_boolean.garage_away_mode
+        to: "on"
+        for:
+          minutes: 10
+    condition:
+      - condition: state
+        entity_id: binary_sensor.person_home_presence
+        state: "on"
+    action:
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.garage_away_mode
+
+# =============================================================================
+# SCRIPTS - Manual controls
+# =============================================================================
+script:
+  garage_toggle:
+    alias: "Toggle Garage Door"
+    sequence:
+      - service: switch.turn_on
+        target:
+          entity_id: switch.shelly_1_gen4_garage
+
+  garage_open_with_notification:
+    alias: "Open Garage (with notification)"
+    sequence:
+      - service: cover.open_cover
+        target:
+          entity_id: cover.garage_door
+      - service: notify.mobile_app_your_phone
+        data:
+          title: "Garage Door"
+          message: "Garage door opened"

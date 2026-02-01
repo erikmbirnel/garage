@@ -1,0 +1,63 @@
+# Lovelace Dashboard Card for Garage Control
+# Add this to your dashboard via UI or paste into lovelace YAML
+
+type: vertical-stack
+cards:
+  # Main garage control card
+  - type: entities
+    title: Garage Door
+    icon: mdi:garage
+    entities:
+      - entity: cover.garage_door
+        name: Garage Door
+      - type: divider
+      - entity: input_boolean.garage_auto_open_enabled
+        name: Auto-Open Enabled
+      - entity: input_boolean.garage_away_mode
+        name: Away Mode (arm for return)
+      - type: divider
+      - entity: binary_sensor.person_home_presence
+        name: Home Presence
+      - entity: sensor.garage_auto_open_cooldown_remaining
+        name: Cooldown Remaining
+
+  # Settings card
+  - type: entities
+    title: Garage Settings
+    icon: mdi:cog
+    show_header_toggle: false
+    entities:
+      - entity: input_number.garage_arrival_radius
+        name: Arrival Radius
+      - entity: input_number.garage_open_cooldown
+        name: Cooldown Period
+      - entity: input_datetime.garage_last_auto_open
+        name: Last Auto-Open
+
+  # Quick actions
+  - type: horizontal-stack
+    cards:
+      - type: button
+        name: Open
+        icon: mdi:garage-open
+        tap_action:
+          action: call-service
+          service: cover.open_cover
+          target:
+            entity_id: cover.garage_door
+      - type: button
+        name: Close
+        icon: mdi:garage
+        tap_action:
+          action: call-service
+          service: cover.close_cover
+          target:
+            entity_id: cover.garage_door
+      - type: button
+        name: Arm Return
+        icon: mdi:shield-home
+        tap_action:
+          action: call-service
+          service: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.garage_away_mode
