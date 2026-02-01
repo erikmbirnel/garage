@@ -1,5 +1,10 @@
 # Garage Door Automation Package
 # This package handles location-based garage door control via Shelly 1 Gen4
+#
+# WALK MODE LOGIC:
+# - Stays dormant if you remain within 1 mile (1609m) of home (for walks)
+# - Only arms auto-open when you exceed the 1 mile radius
+# - Triggers when you return within 50 meters of home
 
 # =============================================================================
 # INPUT BOOLEANS - Control switches for the automation
@@ -9,20 +14,30 @@ input_boolean:
     name: "Garage Auto-Open Enabled"
     icon: mdi:garage-open
 
-  garage_away_mode:
-    name: "Garage Away Mode"
-    icon: mdi:home-export-outline
+  garage_exceeded_walk_radius:
+    name: "Exceeded Walk Radius"
+    icon: mdi:map-marker-radius
+    # This tracks if person has gone beyond 1 mile - only then will garage auto-open
 
 # =============================================================================
 # INPUT NUMBER - Configurable parameters
 # =============================================================================
 input_number:
+  garage_walk_radius:
+    name: "Walk Radius (stays dormant within)"
+    min: 500
+    max: 3000
+    step: 100
+    initial: 1609  # 1 mile in meters
+    unit_of_measurement: "m"
+    icon: mdi:walk
+
   garage_arrival_radius:
-    name: "Garage Arrival Trigger Radius (meters)"
-    min: 50
-    max: 500
+    name: "Arrival Trigger Radius"
+    min: 25
+    max: 200
     step: 25
-    initial: 150
+    initial: 50
     unit_of_measurement: "m"
     icon: mdi:radius-outline
 
@@ -45,6 +60,17 @@ input_datetime:
     has_time: true
 
 # =============================================================================
+# PROXIMITY - Track distance from home
+# =============================================================================
+proximity:
+  home_proximity:
+    zone: zone.home
+    devices:
+      - person.your_name
+    tolerance: 50
+    unit_of_measurement: m
+
+# =============================================================================
 # TEMPLATE SENSORS
 # =============================================================================
 template:
@@ -62,19 +88,30 @@ template:
             {{ [remaining | round(0), 0] | max }}
           {% endif %}
 
-  - binary_sensor:
-      # Combined presence: true when home via GPS OR WiFi
-      - name: "Person Home Presence"
+      - name: "Distance From Home"
+        unit_of_measurement: "m"
         state: >
-          {{ is_state('person.your_name', 'home')
-             or is_state('device_tracker.your_phone_wifi', 'home') }}
-        device_class: presence
+          {{ states('proximity.home_proximity') | int(0) }}
+        icon: mdi:map-marker-distance
 
-      # Arrival detection: was away, now approaching/home
-      - name: "Person Arriving"
+  - binary_sensor:
+      # True when within walk radius (1 mile)
+      - name: "Within Walk Radius"
         state: >
-          {{ is_state('input_boolean.garage_away_mode', 'on')
-             and is_state('binary_sensor.person_home_presence', 'on') }}
+          {{ states('proximity.home_proximity') | int(0) <= states('input_number.garage_walk_radius') | int }}
+        icon: mdi:walk
+
+      # True when within arrival trigger radius (50m)
+      - name: "Within Arrival Radius"
+        state: >
+          {{ states('proximity.home_proximity') | int(0) <= states('input_number.garage_arrival_radius') | int }}
+        icon: mdi:home-map-marker
+
+      # True when exceeded walk radius at some point (armed for auto-open)
+      - name: "Garage Armed For Return"
+        state: >
+          {{ is_state('input_boolean.garage_exceeded_walk_radius', 'on') }}
+        icon: mdi:garage-alert
 
       # Cooldown check
       - name: "Garage Cooldown Active"
@@ -113,18 +150,15 @@ cover:
 # =============================================================================
 automation:
   # ---------------------------------------------------------------------------
-  # Set away mode when leaving home zone
+  # Arm garage when exceeding walk radius (1 mile)
   # ---------------------------------------------------------------------------
-  - id: garage_set_away_mode
-    alias: "Garage - Set Away Mode When Leaving"
-    description: "Enable away mode when person leaves home zone"
+  - id: garage_arm_when_exceeding_walk_radius
+    alias: "Garage - Arm When Exceeding Walk Radius"
+    description: "Enable auto-open only when person goes beyond 1 mile from home"
     trigger:
-      - platform: state
-        entity_id: person.your_name
-        from: "home"
-        to: "not_home"
-        for:
-          minutes: 2
+      - platform: numeric_state
+        entity_id: proximity.home_proximity
+        above: input_number.garage_walk_radius
     condition:
       - condition: state
         entity_id: input_boolean.garage_auto_open_enabled
@@ -132,44 +166,45 @@ automation:
     action:
       - service: input_boolean.turn_on
         target:
-          entity_id: input_boolean.garage_away_mode
+          entity_id: input_boolean.garage_exceeded_walk_radius
       - service: logbook.log
         data:
           name: "Garage"
-          message: "Away mode enabled - will auto-open on return"
+          message: "Exceeded walk radius (1 mile) - armed for auto-open on return"
+      - service: notify.mobile_app_your_phone
+        data:
+          title: "Garage"
+          message: "You've left the walk radius - garage will auto-open on return"
+          data:
+            tag: "garage-armed"
 
   # ---------------------------------------------------------------------------
-  # Auto-open garage on arrival (GPS-based)
+  # Auto-open garage when entering arrival radius (50m) - GPS based
   # ---------------------------------------------------------------------------
-  - id: garage_auto_open_on_arrival_gps
-    alias: "Garage - Auto Open on Arrival (GPS)"
-    description: "Open garage when arriving home via GPS"
+  - id: garage_auto_open_on_arrival
+    alias: "Garage - Auto Open on Arrival"
+    description: "Open garage when within 50m of home (only if exceeded walk radius)"
     trigger:
-      - platform: zone
-        entity_id: person.your_name
-        zone: zone.home
-        event: enter
+      - platform: numeric_state
+        entity_id: proximity.home_proximity
+        below: input_number.garage_arrival_radius
     condition:
       - condition: state
         entity_id: input_boolean.garage_auto_open_enabled
         state: "on"
       - condition: state
-        entity_id: input_boolean.garage_away_mode
+        entity_id: input_boolean.garage_exceeded_walk_radius
         state: "on"
       - condition: state
         entity_id: binary_sensor.garage_cooldown_active
         state: "off"
-      # Optional: Only during certain hours
-      # - condition: time
-      #   after: "06:00:00"
-      #   before: "23:00:00"
     action:
       - service: cover.open_cover
         target:
           entity_id: cover.garage_door
       - service: input_boolean.turn_off
         target:
-          entity_id: input_boolean.garage_away_mode
+          entity_id: input_boolean.garage_exceeded_walk_radius
       - service: input_datetime.set_datetime
         target:
           entity_id: input_datetime.garage_last_auto_open
@@ -178,12 +213,12 @@ automation:
       - service: notify.mobile_app_your_phone
         data:
           title: "Garage Door"
-          message: "Auto-opened on your arrival"
+          message: "Auto-opened - welcome home!"
           data:
             tag: "garage-auto-open"
 
   # ---------------------------------------------------------------------------
-  # Auto-open garage on arrival (WiFi-based fallback)
+  # Auto-open garage on WiFi connection (fallback)
   # ---------------------------------------------------------------------------
   - id: garage_auto_open_on_arrival_wifi
     alias: "Garage - Auto Open on Arrival (WiFi)"
@@ -197,7 +232,7 @@ automation:
         entity_id: input_boolean.garage_auto_open_enabled
         state: "on"
       - condition: state
-        entity_id: input_boolean.garage_away_mode
+        entity_id: input_boolean.garage_exceeded_walk_radius
         state: "on"
       - condition: state
         entity_id: binary_sensor.garage_cooldown_active
@@ -208,7 +243,7 @@ automation:
           entity_id: cover.garage_door
       - service: input_boolean.turn_off
         target:
-          entity_id: input_boolean.garage_away_mode
+          entity_id: input_boolean.garage_exceeded_walk_radius
       - service: input_datetime.set_datetime
         target:
           entity_id: input_datetime.garage_last_auto_open
@@ -222,25 +257,22 @@ automation:
             tag: "garage-auto-open"
 
   # ---------------------------------------------------------------------------
-  # Safety: Reset away mode if still home after delay
+  # Reset armed state if person returns home without triggering
+  # (e.g., walked back within walk radius without exceeding it)
   # ---------------------------------------------------------------------------
-  - id: garage_reset_away_mode_if_home
-    alias: "Garage - Reset Away Mode If Still Home"
-    description: "Turn off away mode if person didn't actually leave"
+  - id: garage_reset_armed_state
+    alias: "Garage - Reset Armed State When Home"
+    description: "Reset the exceeded walk radius flag when person is home for a while"
     trigger:
       - platform: state
-        entity_id: input_boolean.garage_away_mode
+        entity_id: binary_sensor.within_arrival_radius
         to: "on"
         for:
-          minutes: 10
-    condition:
-      - condition: state
-        entity_id: binary_sensor.person_home_presence
-        state: "on"
+          minutes: 5
     action:
       - service: input_boolean.turn_off
         target:
-          entity_id: input_boolean.garage_away_mode
+          entity_id: input_boolean.garage_exceeded_walk_radius
 
 # =============================================================================
 # SCRIPTS - Manual controls
@@ -263,3 +295,15 @@ script:
         data:
           title: "Garage Door"
           message: "Garage door opened"
+
+  garage_arm_manually:
+    alias: "Manually Arm Garage Auto-Open"
+    description: "Manually arm the garage to open on next arrival"
+    sequence:
+      - service: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.garage_exceeded_walk_radius
+      - service: notify.mobile_app_your_phone
+        data:
+          title: "Garage"
+          message: "Manually armed - will auto-open on arrival"

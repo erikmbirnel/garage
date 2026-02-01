@@ -13,13 +13,27 @@ cards:
       - type: divider
       - entity: input_boolean.garage_auto_open_enabled
         name: Auto-Open Enabled
-      - entity: input_boolean.garage_away_mode
-        name: Away Mode (arm for return)
+      - entity: binary_sensor.garage_armed_for_return
+        name: Armed for Return
       - type: divider
-      - entity: binary_sensor.person_home_presence
-        name: Home Presence
-      - entity: sensor.garage_auto_open_cooldown_remaining
-        name: Cooldown Remaining
+      - entity: sensor.distance_from_home
+        name: Distance from Home
+      - entity: binary_sensor.within_walk_radius
+        name: Within Walk Radius (1 mi)
+      - entity: binary_sensor.within_arrival_radius
+        name: Within Arrival Radius (50m)
+
+  # Status card with gauge
+  - type: gauge
+    entity: sensor.distance_from_home
+    name: Distance from Home
+    unit: m
+    min: 0
+    max: 3000
+    severity:
+      green: 0      # Within arrival radius
+      yellow: 50    # Within walk radius
+      red: 1609     # Beyond walk radius (armed)
 
   # Settings card
   - type: entities
@@ -27,10 +41,15 @@ cards:
     icon: mdi:cog
     show_header_toggle: false
     entities:
+      - entity: input_number.garage_walk_radius
+        name: Walk Radius (dormant within)
       - entity: input_number.garage_arrival_radius
-        name: Arrival Radius
+        name: Arrival Trigger Radius
       - entity: input_number.garage_open_cooldown
         name: Cooldown Period
+      - type: divider
+      - entity: sensor.garage_auto_open_cooldown_remaining
+        name: Cooldown Remaining
       - entity: input_datetime.garage_last_auto_open
         name: Last Auto-Open
 
@@ -54,10 +73,8 @@ cards:
           target:
             entity_id: cover.garage_door
       - type: button
-        name: Arm Return
+        name: Arm Now
         icon: mdi:shield-home
         tap_action:
           action: call-service
-          service: input_boolean.turn_on
-          target:
-            entity_id: input_boolean.garage_away_mode
+          service: script.garage_arm_manually
