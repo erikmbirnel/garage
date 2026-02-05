@@ -26,6 +26,12 @@ This setup provides automatic garage door opening when you arrive home, using:
 2. Configure MQTT broker in Home Assistant
 3. Shelly will auto-discover
 
+**MQTT Security (important):**
+- Enable TLS on your MQTT broker (e.g., Mosquitto) to encrypt relay commands
+- Set a username and password for MQTT authentication
+- Do not expose the MQTT port (1883/8883) to the internet
+- Configure Shelly to use MQTT with credentials in its web UI
+
 ### Wiring the Shelly to Garage Opener
 ```
 Garage Opener Wall Button Terminals:
@@ -137,6 +143,30 @@ Uncomment the time condition in automations to limit hours:
   after: "06:00:00"
   before: "23:00:00"
 ```
+
+## Security Recommendations
+
+### Strongly Recommended: Install a Door Sensor
+Without a door sensor, the system cannot distinguish between open and closed states. The relay toggle means a "close" command on an already-closed door will **open** it. A magnetic reed switch or tilt sensor resolves this and enables:
+- Auto-close after timeout (automation included but commented out)
+- Preventing auto-open when door is already open
+- Accurate state reporting on the dashboard
+
+### Shelly Device Hardening
+- Change the default Shelly web UI password immediately
+- Disable Shelly cloud access if not needed (Settings → Cloud → Disable)
+- Place IoT devices on a separate VLAN if your router supports it
+- Disable UPnP on the Shelly device
+
+### Home Assistant Access
+- Enable MFA (multi-factor authentication) on all HA user accounts
+- Use HTTPS for remote access (via Nabu Casa or reverse proxy with TLS)
+- Do not expose HA directly to the internet without authentication
+
+### Network Security
+- If using nmap tracker, scan only the specific phone IP, not the full subnet
+- Assign a static IP to your phone via DHCP reservation
+- Consider using 802.1X or WPA3 to reduce WiFi spoofing risk
 
 ## Troubleshooting
 

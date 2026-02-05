@@ -198,6 +198,15 @@ automation:
       - condition: state
         entity_id: binary_sensor.garage_cooldown_active
         state: "off"
+      # Security: Only auto-open during daytime hours
+      - condition: time
+        after: "06:00:00"
+        before: "23:00:00"
+      # Security: Only open if door is confirmed closed (requires door sensor)
+      # Uncomment when you have a door sensor installed:
+      # - condition: state
+      #   entity_id: binary_sensor.garage_door_sensor
+      #   state: "off"
     action:
       - service: cover.open_cover
         target:
@@ -219,6 +228,9 @@ automation:
 
   # ---------------------------------------------------------------------------
   # Auto-open garage on WiFi connection (fallback)
+  # Security note: WiFi presence can be spoofed via MAC cloning.
+  # For stronger security, require BOTH GPS and WiFi confirmation,
+  # or disable this automation and rely on GPS only.
   # ---------------------------------------------------------------------------
   - id: garage_auto_open_on_arrival_wifi
     alias: "Garage - Auto Open on Arrival (WiFi)"
@@ -237,6 +249,20 @@ automation:
       - condition: state
         entity_id: binary_sensor.garage_cooldown_active
         state: "off"
+      # Security: Only auto-open during daytime hours
+      - condition: time
+        after: "06:00:00"
+        before: "23:00:00"
+      # Security: Require GPS to also confirm proximity (multi-factor)
+      # This prevents WiFi-only spoofing from opening the door
+      - condition: numeric_state
+        entity_id: proximity.home_proximity
+        below: 500
+      # Security: Only open if door is confirmed closed (requires door sensor)
+      # Uncomment when you have a door sensor installed:
+      # - condition: state
+      #   entity_id: binary_sensor.garage_door_sensor
+      #   state: "off"
     action:
       - service: cover.open_cover
         target:
@@ -274,6 +300,55 @@ automation:
         target:
           entity_id: input_boolean.garage_exceeded_walk_radius
 
+  # ---------------------------------------------------------------------------
+  # Security: Auto-close garage after 10 minutes (requires door sensor)
+  # Prevents door from being left open indefinitely after auto-open
+  # ---------------------------------------------------------------------------
+  # Uncomment this automation once you have a door sensor installed:
+  # - id: garage_auto_close_timeout
+  #   alias: "Garage - Auto Close After Timeout"
+  #   description: "Close garage if left open for more than 10 minutes"
+  #   trigger:
+  #     - platform: state
+  #       entity_id: binary_sensor.garage_door_sensor
+  #       to: "on"
+  #       for:
+  #         minutes: 10
+  #   action:
+  #     - service: cover.close_cover
+  #       target:
+  #         entity_id: cover.garage_door
+  #     - service: notify.mobile_app_your_phone
+  #       data:
+  #         title: "Garage Door"
+  #         message: "Auto-closed after being open for 10 minutes"
+  #         data:
+  #           tag: "garage-auto-close"
+
+  # ---------------------------------------------------------------------------
+  # Security: Alert if garage is opened outside allowed hours
+  # Detects potentially unauthorized access overnight
+  # ---------------------------------------------------------------------------
+  - id: garage_night_activity_alert
+    alias: "Garage - Night Activity Alert"
+    description: "Send alert if garage relay is triggered between 11 PM and 6 AM"
+    trigger:
+      - platform: state
+        entity_id: switch.shelly_1_gen4_garage
+        to: "on"
+    condition:
+      - condition: time
+        after: "23:00:00"
+        before: "06:00:00"
+    action:
+      - service: notify.mobile_app_your_phone
+        data:
+          title: "⚠ Garage Security Alert"
+          message: "Garage door was activated at {{ now().strftime('%H:%M') }} (outside normal hours)"
+          data:
+            tag: "garage-security-alert"
+            importance: high
+
 # =============================================================================
 # SCRIPTS - Manual controls
 # =============================================================================
@@ -300,6 +375,10 @@ script:
     alias: "Manually Arm Garage Auto-Open"
     description: "Manually arm the garage to open on next arrival"
     sequence:
+      # Security: Only allow arming when auto-open master switch is enabled
+      - condition: state
+        entity_id: input_boolean.garage_auto_open_enabled
+        state: "on"
       - service: input_boolean.turn_on
         target:
           entity_id: input_boolean.garage_exceeded_walk_radius

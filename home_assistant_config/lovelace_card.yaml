@@ -50,31 +50,45 @@ cards:
       - type: divider
       - entity: sensor.garage_auto_open_cooldown_remaining
         name: Cooldown Remaining
-      - entity: input_datetime.garage_last_auto_open
-        name: Last Auto-Open
+      # Security: Last auto-open time removed from dashboard to prevent
+      # cooldown bypass. View via Developer Tools if needed.
 
   # Quick actions
+  # Security: Use hold_action instead of tap_action to prevent accidental presses.
+  # You must long-press the button to activate it.
   - type: horizontal-stack
     cards:
       - type: button
-        name: Open
+        name: Open (hold)
         icon: mdi:garage-open
         tap_action:
+          action: none
+        hold_action:
           action: call-service
           service: cover.open_cover
           target:
             entity_id: cover.garage_door
+          confirmation:
+            text: "Open the garage door?"
       - type: button
-        name: Close
+        name: Close (hold)
         icon: mdi:garage
         tap_action:
+          action: none
+        hold_action:
           action: call-service
           service: cover.close_cover
           target:
             entity_id: cover.garage_door
+          confirmation:
+            text: "Close the garage door?"
       - type: button
-        name: Arm Now
+        name: Arm Now (hold)
         icon: mdi:shield-home
         tap_action:
+          action: none
+        hold_action:
           action: call-service
           service: script.garage_arm_manually
+          confirmation:
+            text: "Arm garage for auto-open on next arrival?"
